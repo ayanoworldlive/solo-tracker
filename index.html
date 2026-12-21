@@ -4841,6 +4841,16 @@ body:has(dialog[open]) {
     .cal-list{display:flex;flex-direction:column;gap:8px;padding-bottom:8px}
     .cal-list .diary-row,.cal-list .offday-row{background:#121823}
     .quest-list{padding:0 10px 7px;display:flex;flex-direction:column;gap:9px}
+    .list-label{display:flex;align-items:center;gap:8px;margin:4px 2px 2px;font:8px var(--mono);letter-spacing:1.2px;color:#5c6a7e;text-transform:uppercase}
+    .list-label span{color:#46546a;letter-spacing:.6px}
+    .quest-divider{height:1px;background:#232c39;border-radius:1px;margin:8px 2px}
+    .select-all-days{display:flex;align-items:center;gap:8px;margin:8px 2px 2px;cursor:pointer;-webkit-user-select:none;user-select:none}
+    .select-all-days input{position:absolute;opacity:0;width:0;height:0}
+    .select-all-days .check-square{width:15px;height:15px;border:1.5px solid #3b475a;border-radius:4px;background:#141c27;display:inline-flex;align-items:center;justify-content:center;transition:border-color .2s,background .2s}
+    .select-all-days input:checked+.check-square{background:var(--cyan);border-color:var(--cyan)}
+    .select-all-days input:checked+.check-square::after{content:'';width:8px;height:4px;border-left:2px solid #062a30;border-bottom:2px solid #062a30;transform:rotate(-45deg) translateY(-1px)}
+    .select-all-days .select-all-text{font:8px var(--mono);letter-spacing:1.1px;color:#8fa2b4;text-transform:uppercase}
+    .select-all-days.disabled{opacity:.4;pointer-events:none}
     .quest-list .quest-row:not(:last-child)::after{display:none}
     .quest-row{position:relative;display:flex;gap:13px;align-items:center;min-height:79px;padding:13px 12px 13px 15px;border:1px solid #26313f;border-radius:14px;background:linear-gradient(180deg,#161c27,#121823);box-shadow:inset 0 1px 0 #ffffff07,0 6px 18px #00000014;transition:background .25s,border-color .25s,opacity .2s,transform .15s;isolation:isolate;overflow:hidden;touch-action:pan-y}
     .quest-row::before{content:'';position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:3px;background:var(--quest-accent,#2a3646)}
@@ -5300,13 +5310,21 @@ body:has(dialog[open]) {
       const days = Array.isArray(value.days)
         ? [...new Set(value.days.map((d) => int(d, 0, 6)))].slice(0, 7)
         : [];
+      const date =
+        typeof value.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.date)
+          ? value.date
+          : "";
+      const time = /^\d{2}:\d{2}$/.test(value.time || "") ? value.time : "";
+      if (value.type === "once" && date)
+        return { type: "once", days: [], date, time };
       return {
         type: value.type === "days" && days.length ? "days" : "daily",
         days,
-        time: /^\d{2}:\d{2}$/.test(value.time || "") ? value.time : "",
+        date: "",
+        time,
       };
     }
-    return { type: "daily", days: [], time: "" };
+    return { type: "daily", days: [], date: "", time: "" };
   }
   function normalize(raw) {
     if (
@@ -5489,10 +5507,9 @@ body:has(dialog[open]) {
     }
   }
   function isDueOn(h, date) {
-    return (
-      h.schedule?.type !== "days" ||
-      h.schedule.days.includes(parseDate(date).getDay())
-    );
+    const s = h.schedule;
+    if (s?.type === "once") return s.date === date;
+    return s?.type !== "days" || s.days.includes(parseDate(date).getDay());
   }
   function isDueToday(h) {
     return isDueOn(h, state.activeDay);
@@ -5517,14 +5534,27 @@ body:has(dialog[open]) {
     return state.stats[key] + gearBonuses()[key];
   }
   function scheduleLabel(h) {
-    const s = h.schedule || { type: "daily", days: [], time: "" };
-    const days =
-      s.type === "days" && s.days.length
-        ? WEEKDAY_ORDER.filter((d) => s.days.includes(d))
-            .map((d) => WEEKDAY_SHORT[d])
-            .join(", ")
-        : "Ежедневно";
-    return s.time ? days + " · " + s.time : days;
+    const s = h.schedule || { type: "daily", days: [], date: "", time: "" };
+    let label;
+    if (s.type === "once") {
+      label =
+        s.date === state.activeDay
+          ? "Сегодня"
+          : s.date === addDays(state.activeDay, 1)
+            ? "Завтра"
+            : parseDate(s.date).toLocaleDateString("ru-RU", {
+                day: "numeric",
+                month: "long",
+              });
+    } else {
+      label =
+        s.type === "days" && s.days.length
+          ? WEEKDAY_ORDER.filter((d) => s.days.includes(d))
+              .map((d) => WEEKDAY_SHORT[d])
+              .join(", ")
+          : "Ежедневно";
+    }
+    return s.time ? label + " · " + s.time : label;
   }
   function completedCount() {
     return todayHabits().filter((h) => h.completed).length;
@@ -5629,6 +5659,9 @@ body:has(dialog[open]) {
         if (img.getAttribute("src") !== DEFAULT_AVATAR) img.src = DEFAULT_AVATAR;
       };
       if (img.getAttribute("src") !== avatar) img.src = avatar;
+    });
+    document.querySelectorAll(".avatar-change").forEach((btn) => {
+      btn.hidden = !!state.avatar;
     });
     const lvl = String(lv.level).padStart(2, "0");
     setText("level-number", lvl);
@@ -5897,18 +5930,20 @@ body:has(dialog[open]) {
                 btn: true,
               };
     const emptyState = `<div class="empty-state">${icon(empty.icon)}<h3>${empty.title}</h3><p>${empty.text}</p>${empty.btn ? `<button class="button button-primary" data-action="add-habit">${icon("plus")}Создать квест</button>` : ""}</div>`;
-    const offToday = state.habits.filter((h) => !isDueToday(h));
-    const offdayMarkup = offToday.length
-      ? `<div class="offday-section"><p class="offday-title">${icon("calendar")}НЕ ПО РАСПИСАНИЮ СЕГОДНЯ · ${offToday.length}</p>${offToday
-          .map((h) => {
-            const d = DIFFICULTIES[h.difficulty],
-              s = STATS[h.stat];
-            return `<div class="offday-row" data-action="edit-habit" data-id="${esc(h.id)}"><div class="quest-attribute" style="--stat-color:${s.color}">${questIconHTML(h, s)}</div><div class="quest-info"><div class="quest-title">${esc(h.title)}</div><div class="quest-meta"><span class="difficulty-label difficulty-${h.difficulty}"><i></i>${d.name}</span><i class="meta-divider"></i><span class="schedule-chip">${icon("calendar")}${esc(scheduleLabel(h))}</span></div></div></div>`;
-          })
-          .join("")}</div>`
-      : "";
-    $("quest-list").innerHTML =
-      (habits.length ? habits.map(questRow).join("") : emptyState) + offdayMarkup;
+    const isOnce = (h) => h.schedule?.type === "once",
+      habitsPart = habits.filter((h) => !isOnce(h)),
+      todayPart = habits.filter(isOnce);
+    const rowsOf = (arr) => arr.map(questRow).join("");
+    $("quest-list").innerHTML = habits.length
+      ? (habitsPart.length
+          ? `<p class="list-label">Привычки<span>· ${habitsPart.length}</span></p>` +
+            rowsOf(habitsPart)
+          : "") +
+        (habitsPart.length && todayPart.length
+          ? '<div class="quest-divider"></div>'
+          : "") +
+        (todayPart.length ? rowsOf(todayPart) : "")
+      : emptyState;
     const available = todayHabits()
       .filter((h) => !h.completed)
       .reduce((sum, h) => sum + DIFFICULTIES[h.difficulty].xp, 0);
@@ -6484,7 +6519,22 @@ body:has(dialog[open]) {
       stat: "strength",
       schedule: { type: "daily", days: [], time: "" },
     };
-    const schedule = current.schedule || { type: "daily", days: [], time: "" };
+    const schedule = current.schedule || {
+      type: "daily",
+      days: [],
+      date: "",
+      time: "",
+    };
+    const sv =
+      schedule.type === "once"
+        ? schedule.date === state.activeDay
+          ? "today"
+          : schedule.date === addDays(state.activeDay, 1)
+            ? "tomorrow"
+            : "today"
+        : schedule.type === "days"
+          ? "days"
+          : "daily";
     showModal(
       `<div class="modal-inner">${closeButton()}<div class="modal-eyebrow">${editing ? "НАСТРОЙКА ПРОТОКОЛА" : "НОВЫЙ ПРОТОКОЛ"}</div><h2 id="modal-title">${editing ? "Изменить квест" : "Маленький шаг. Большая цель."}</h2><p class="modal-description">Преврати полезное действие в квест по расписанию.</p><form data-form="habit"><label class="field"><span>Название квеста</span><input class="text-input" id="habit-title" name="title" placeholder="Например, пройти 8 000 шагов" value="${esc(current.title)}" maxlength="70" required autocomplete="off" autofocus></label><div class="field"><span>Сложность и опыт</span><div class="difficulty-options">${Object.entries(
         DIFFICULTIES,
@@ -6505,10 +6555,10 @@ body:has(dialog[open]) {
             (qid) =>
               `<button type="button" class="icon-option ${modalDraft.icon === qid ? "active" : ""}" data-action="pick-quest-icon" data-icon="${qid}" title="${QUEST_ICON_META[qid].name}" aria-label="${QUEST_ICON_META[qid].name}" aria-pressed="${modalDraft.icon === qid}">${icon(qid)}</button>`,
           )
-          .join("")}</div></div><div class="field"><span>Расписание</span><div class="schedule-options"><label class="schedule-option"><input type="radio" name="scheduleType" value="daily" data-change="schedule-type" ${schedule.type === "daily" ? "checked" : ""}><span>Ежедневно</span></label><label class="schedule-option"><input type="radio" name="scheduleType" value="days" data-change="schedule-type" ${schedule.type === "days" ? "checked" : ""}><span>Выбранные дни</span></label></div><div class="day-pills ${schedule.type === "days" ? "" : "disabled"}" id="schedule-days">${WEEKDAY_ORDER.map(
+          .join("")}</div></div><div class="field"><span>Расписание</span><div class="schedule-options"><label class="schedule-option"><input type="radio" name="scheduleType" value="daily" data-change="schedule-type" ${sv === "daily" ? "checked" : ""}><span>Ежедневно</span></label><label class="schedule-option"><input type="radio" name="scheduleType" value="today" data-change="schedule-type" ${sv === "today" ? "checked" : ""}><span>Сегодня</span></label><label class="schedule-option"><input type="radio" name="scheduleType" value="tomorrow" data-change="schedule-type" ${sv === "tomorrow" ? "checked" : ""}><span>Завтра</span></label><label class="schedule-option"><input type="radio" name="scheduleType" value="days" data-change="schedule-type" ${sv === "days" ? "checked" : ""}><span>Выбрать дни</span></label></div><div class="day-pills ${schedule.type === "days" ? "" : "disabled"}" id="schedule-days">${WEEKDAY_ORDER.map(
         (d) =>
           `<label class="day-pill"><input type="checkbox" name="day" value="${d}" ${schedule.days.includes(d) ? "checked" : ""}><span>${WEEKDAY_SHORT[d]}</span></label>`,
-      ).join("")}</div><div class="schedule-time"><label>${icon("clock")}Время (необязательно)<input type="time" name="time" value="${esc(schedule.time)}"></label></div></div><div class="reward-preview"><span>Награда за выполнение</span><strong id="habit-reward-preview"></strong></div>${h?.completed ? '<p class="form-help">Награды за сегодняшний квест уже начислены. Новая сложность и характеристика будут действовать при следующем выполнении.</p>' : ""}<div class="modal-actions"><button class="button button-ghost" type="button" data-action="close-modal">Отмена</button><button class="button button-primary" type="submit">${icon(editing ? "check" : "plus")}${editing ? "Сохранить изменения" : "Создать квест"}</button></div>${editing ? `<button type="button" class="form-delete" data-action="delete-habit" data-id="${esc(current.id)}">Удалить квест</button>` : ""}</form></div>`,
+      ).join("")}</div><label class="select-all-days ${schedule.type === "days" ? "" : "disabled"}" id="schedule-all-wrap"><input type="checkbox" id="schedule-all-days" data-change="schedule-all"><span class="check-square"></span><span class="select-all-text">Выбрать все</span></label><div class="schedule-time"><label>${icon("clock")}Время (необязательно)<input type="time" name="time" value="${esc(schedule.time)}"></label></div></div><div class="reward-preview"><span>Награда за выполнение</span><strong id="habit-reward-preview"></strong></div>${h?.completed ? '<p class="form-help">Награды за сегодняшний квест уже начислены. Новая сложность и характеристика будут действовать при следующем выполнении.</p>' : ""}<div class="modal-actions"><button class="button button-ghost" type="button" data-action="close-modal">Отмена</button><button class="button button-primary" type="submit">${icon(editing ? "check" : "plus")}${editing ? "Сохранить изменения" : "Создать квест"}</button></div>${editing ? `<button type="button" class="form-delete" data-action="delete-habit" data-id="${esc(current.id)}">Удалить квест</button>` : ""}</form></div>`,
     );
     updateHabitPreview();
     renderQuests();
@@ -7114,9 +7164,22 @@ body:has(dialog[open]) {
       toast(state.sound ? "Звук системы включён." : "Звук системы выключен.");
     } else if (event.target.name === "difficulty") updateHabitPreview();
     else if (event.target.name === "scheduleType") {
-      const daysBox = $("schedule-days");
-      if (daysBox)
-        daysBox.classList.toggle("disabled", event.target.value !== "days");
+      const on = event.target.value === "days",
+        daysBox = $("schedule-days"),
+        allWrap = $("schedule-all-wrap");
+      if (daysBox) daysBox.classList.toggle("disabled", !on);
+      if (allWrap) allWrap.classList.toggle("disabled", !on);
+    } else if (event.target.id === "schedule-all-days") {
+      const on = event.target.checked;
+      document
+        .querySelectorAll('#schedule-days input[name="day"]')
+        .forEach((i) => (i.checked = on));
+    } else if (event.target.name === "day") {
+      const all = $("schedule-all-days");
+      if (all)
+        all.checked = [
+          ...document.querySelectorAll('#schedule-days input[name="day"]'),
+        ].every((i) => i.checked);
     } else if (event.target.dataset.change === "gate-duration") {
       gate.durationMin = int(event.target.value, 5, 180);
       gate.signature = "";
@@ -7160,11 +7223,15 @@ body:has(dialog[open]) {
         toast("Выбери хотя бы один день недели.", "warning");
         return;
       }
-      const schedule = {
-        type: scheduleType === "days" ? "days" : "daily",
-        days: scheduleType === "days" ? days : [],
-        time: form.elements.time.value || "",
-      };
+      const time = form.elements.time.value || "";
+      const schedule =
+        scheduleType === "days"
+          ? { type: "days", days, date: "", time }
+          : scheduleType === "today"
+            ? { type: "once", days: [], date: state.activeDay, time }
+            : scheduleType === "tomorrow"
+              ? { type: "once", days: [], date: addDays(state.activeDay, 1), time }
+              : { type: "daily", days: [], date: "", time };
       const habitIcon =
         modalDraft?.icon && own(QUEST_ICON_META, modalDraft.icon)
           ? modalDraft.icon
@@ -7333,5 +7400,5 @@ body:has(dialog[open]) {
 })();
 
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6d2bf71694ea05b',t:'MTc5NzgxMjcwOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6d2bf71694ea05b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6d2f292af83dcad',t:'MTc5NzgxNDgwMg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6d2f292af83dcad',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
